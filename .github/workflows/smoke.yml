@@ -1,0 +1,56 @@
+name: Smoke
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  numpy-smoke:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install NumPy
+        run: python -m pip install "numpy>=1.19"
+
+      - name: Compile scripts
+        run: python -m py_compile train.py train_minimal.py train_pure.py
+
+      - name: Run minimal NumPy smoke check
+        run: python train_minimal.py --steps 1 --samples 2 --quiet
+
+      - name: Run pure NumPy smoke check
+        run: python train_pure.py --steps 1 --samples 2 --quiet --no-temperature-sweep --no-forward-preview
+
+  torch-smoke:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install project requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Run PyTorch smoke check
+        run: python train.py --steps 1 --samples 1 --quiet --no-temperature-sweep --no-forward-preview

@@ -5,13 +5,14 @@
 [![Python 3](https://img.shields.io/badge/Python-3-blue.svg)](https://www.python.org/)
 [![NumPy](https://img.shields.io/badge/NumPy-required-013243.svg?logo=numpy)](https://numpy.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-optional-EE4C2C.svg?logo=pytorch)](https://pytorch.org/)
+[![Smoke](https://github.com/Siwoo4985/Micro-Diffusion/actions/workflows/smoke.yml/badge.svg)](https://github.com/Siwoo4985/Micro-Diffusion/actions/workflows/smoke.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 Karpathy's [MicroGPT](https://karpathy.github.io/2026/02/12/microgpt/) showed how GPT works in a few hundred lines. This project aims for the same style of explanation, but for **discrete text diffusion**.
 
 Built for readers who want to understand the core text-diffusion loop without a large framework, large dataset pipeline, or production training stack.
 
-Quick links: [Quick Start](#quick-start) · [Files](#files) · [Dataset](#dataset) · [Reproducibility](#reproducibility) · [Limitations](#limitations)
+Quick links: [Quick Start](#quick-start) · [Compatibility](#compatibility) · [Files](#files) · [Dataset](#dataset) · [Reproducibility](#reproducibility) · [Limitations](#limitations)
 
 ## Why This Repo Exists
 
@@ -77,11 +78,18 @@ The training data is [`names.txt`](./names.txt), a list of 32,000 lowercase name
 
 This keeps the tokenizer simple and makes it easy to inspect the full corruption and denoising process by eye.
 
+## Compatibility
+
+- Recommended full setup: Python 3.11+ with `pip install -r requirements.txt`
+- NumPy-only paths (`train_minimal.py`, `train_pure.py`) are intentionally conservative and still run on older Python 3 interpreters
+- `train.py` depends on a PyTorch wheel that matches your Python version and platform
+- GitHub Actions smoke checks run on Python 3.11 for both the NumPy and PyTorch paths
+
 ## Quick Start
 
 ### Prerequisites
 
-- Python 3
+- Recommended for the full project: Python 3.11+
 - `pip`
 - For `train.py`, a PyTorch build compatible with your Python version and platform
 
@@ -92,6 +100,14 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
+python3 train_minimal.py
+python3 train_pure.py
+```
+
+If you are on an older Python where `torch` does not install cleanly, use the NumPy-only path:
+
+```bash
+python3 -m pip install "numpy>=1.19"
 python3 train_minimal.py
 python3 train_pure.py
 ```
@@ -155,6 +171,7 @@ Current baseline:
 - Scripts no longer start training just because they were imported.
 - `train_minimal.py` is compatible with older Python runtimes that do not support dictionary union syntax.
 - `train.py` avoids the duplicate temperature-sweep sampling call that previously doubled part of the runtime.
+- GitHub Actions runs a short smoke workflow for syntax plus minimal NumPy/PyTorch execution on every push and pull request.
 
 ## Reproducibility
 
