@@ -1,6 +1,10 @@
 # Micro Diffusion
 
+[![Python 3](https://img.shields.io/badge/Python-3-blue.svg)](https://www.python.org/)
+[![NumPy](https://img.shields.io/badge/NumPy-required-013243.svg?logo=numpy)](https://numpy.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-optional-EE4C2C.svg?logo=pytorch)](https://pytorch.org/)
 [![Smoke](https://github.com/Siwoo4985/Micro-Diffusion/actions/workflows/smoke.yml/badge.svg)](https://github.com/Siwoo4985/Micro-Diffusion/actions/workflows/smoke.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 Micro Diffusion trains a character model on first names. Give it `e__a` and it
 predicts a distribution over letters at each position. To generate a new name,
