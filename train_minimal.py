@@ -1,16 +1,4 @@
-"""
-Micro Diffusion — Discrete Text Diffusion in a Small NumPy Script
-=================================================================
-The algorithmic essence of text diffusion, nothing more.
-
-GPT:       left-to-right, one token at a time.
-Diffusion: all tokens at once, from noise to text.
-
-  Forward:  e m m a  ->  e _ m _  ->  _ _ _ _   (mask letters)
-  Reverse:  _ _ _ _  ->  _ m _ a  ->  e m m a   (unmask by confidence)
-
-python train_minimal.py
-"""
+"""Train a two-layer NumPy MLP to recover masked characters in names."""
 
 import argparse
 import math
@@ -172,28 +160,21 @@ def train(num_steps=None, batch_size=None, report_every=500, verbose=True):
 
 def sample(n=20, temp=0.8):
     x = np.full((n, max_len), MASK, dtype=np.int32)
+    # Round the absolute target once per step to avoid cumulative rounding errors.
+    remaining = max_len
     for t in range(T, 0, -1):
-        logits, _ = forward(x, t)
-        probs = softmax(logits / temp)
-        pred = np.array(
-            [[np.random.choice(V, p=probs[i, j]) for j in range(max_len)] for i in range(n)],
-            dtype=np.int32,
-        )
-        tgt = mask_rate(t - 1) if t > 1 else 0
-        cur = mask_rate(t)
-        masked = (x == MASK)
-        if tgt > 0 and cur > 0:
-            conf = probs.max(-1)
-            conf[~masked] = float("inf")
+        target = round(max_len * mask_rate(t - 1))
+        reveal = remaining - target
+        if reveal:
+            logits, _ = forward(x, t)
+            logits[..., MASK] = -np.inf
+            probs = softmax(logits / temp)
+            confidence = probs.max(axis=-1)
+            confidence[x != MASK] = -np.inf
             for i in range(n):
-                masked_positions = np.where(masked[i])[0]
-                if len(masked_positions) == 0:
-                    continue
-                keep = min(int(len(masked_positions) * tgt / max(cur, 1e-8)), len(masked_positions))
-                unmask = masked_positions[np.argsort(conf[i][masked_positions])[keep:]]
-                x[i, unmask] = pred[i, unmask]
-        else:
-            x[masked] = pred[masked]
+                for j in np.argsort(confidence[i])[-reveal:]:
+                    x[i, j] = np.random.choice(V, p=probs[i, j])
+            remaining = target
     return [decode(x[i]) for i in range(n)]
 
 
@@ -206,7 +187,14 @@ def parse_args(argv=None):
     parser.add_argument("--report-every", type=int, default=500, help="Training log interval.")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for NumPy and Python.")
     parser.add_argument("--quiet", action="store_true", help="Suppress training progress logs.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.steps < 0:
+        parser.error("--steps must be non-negative")
+    if args.batch_size <= 0 or args.samples <= 0 or args.report_every <= 0:
+        parser.error("--batch-size, --samples and --report-every must be positive")
+    if not math.isfinite(args.temperature) or args.temperature <= 0:
+        parser.error("--temperature must be finite and positive")
+    return args
 
 
 def main(argv=None):

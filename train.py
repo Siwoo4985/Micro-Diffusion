@@ -1,38 +1,4 @@
-"""
-Micro Diffusion - A Minimal Discrete Text Diffusion Model
-==========================================================
-
-Like Karpathy's MicroGPT showed the essence of GPT in ~200 lines,
-Micro Diffusion shows the essence of text diffusion models.
-
-The key difference:
-  GPT (autoregressive):  generates text left -> right, one token at a time.
-  Diffusion (this code): generates all tokens at once, refining from noise.
-
-How text diffusion works:
-  Imagine you have the name "emma" written on a chalkboard.
-
-  Forward Process (adding noise - used during training):
-    Step 0:   e m m a      <- clean (original)
-    Step 25:  e _ m a      <- some letters erased (masked)
-    Step 50:  _ _ m _      <- more erased
-    Step 75:  _ _ _ _      <- almost all erased
-    Step 100: _ _ _ _      <- fully erased (pure noise)
-
-  Reverse Process (removing noise - used during generation):
-    Step 100: _ _ _ _      <- start from blank
-    Step 75:  _ m _ _      <- model guesses some letters
-    Step 50:  e m _ a      <- more letters revealed
-    Step 25:  e m m a      <- almost done
-    Step 0:   e m m a      <- clean result
-
-The model learns: "Given partially erased text at noise level t,
-predict what the original letters were."
-
-Dependencies: PyTorch
-Dataset: 32K English names (names.txt)
-Run: python train.py
-"""
+"""Train a bidirectional PyTorch Transformer to recover masked characters in names."""
 
 import argparse
 import math
@@ -259,41 +225,29 @@ if torch is not None:
             print("\nSampling {0} names (temperature={1})".format(num_samples, temperature))
             print("-" * 50)
 
+        # Round the absolute target once per step to avoid cumulative rounding errors.
+        remaining = max_len
         for t in range(T, 0, -1):
-            logits = model(x, t)
-            probs = F.softmax(logits / temperature, dim=-1)
+            target = round(max_len * cosine_mask_rate(t - 1, T))
+            reveal = remaining - target
+            if reveal:
+                logits = model(x, t)
+                logits[..., MASK_TOKEN] = -torch.inf
+                probs = F.softmax(logits / temperature, dim=-1)
+                confidence = probs.amax(dim=-1).masked_fill(x != MASK_TOKEN, -torch.inf)
+                positions = confidence.topk(reveal, dim=1).indices
+                rows = torch.arange(num_samples, device=x.device)[:, None]
+                selected = probs[rows, positions].reshape(-1, vocab_size)
+                x[rows, positions] = torch.multinomial(selected, 1).view(num_samples, reveal)
+                remaining = target
 
-            flat_probs = probs.view(-1, vocab_size)
-            x0_pred = torch.multinomial(flat_probs, 1).view(num_samples, max_len)
-
-            target_rate = cosine_mask_rate(t - 1, T) if t > 1 else 0.0
-            current_rate = cosine_mask_rate(t, T)
-            is_masked = x == MASK_TOKEN
-
-            if target_rate > 0 and current_rate > 0:
-                max_probs, _ = probs.max(dim=-1)
-                max_probs[~is_masked] = float("inf")
-
-                for i in range(num_samples):
-                    masked_pos = is_masked[i].nonzero(as_tuple=True)[0]
-                    if len(masked_pos) == 0:
-                        continue
-                    conf = max_probs[i][masked_pos]
-                    sorted_idx = conf.argsort()
-                    n_keep = int(len(masked_pos) * target_rate / max(current_rate, 1e-8))
-                    n_keep = min(n_keep, len(masked_pos))
-                    unmask_idx = masked_pos[sorted_idx[n_keep:]]
-                    x[i, unmask_idx] = x0_pred[i, unmask_idx]
-            else:
-                x[is_masked] = x0_pred[is_masked]
-
-            if verbose and t in [T, T * 3 // 4, T // 2, T // 4, 1]:
-                pct = 100 * (T - t) / float(T)
+            if verbose and t - 1 in [T * 3 // 4, T // 2, T // 4, 0]:
+                pct = 100 * (T - t + 1) / float(T)
                 previews = []
                 for i in range(min(3, num_samples)):
                     s = "".join(id_to_char[x[i][j].item()] for j in range(max_len))
                     previews.append(s.rstrip("."))
-                print("  t={0:3d} ({1:5.1f}%): {2}".format(t, pct, " | ".join(previews)))
+                print("  t={0:3d} ({1:5.1f}%): {2}".format(t - 1, pct, " | ".join(previews)))
 
         return [decode(x[i]) for i in range(num_samples)]
 
@@ -350,7 +304,14 @@ def parse_args(argv=None):
     parser.add_argument("--quiet", action="store_true", help="Suppress training progress logs.")
     parser.add_argument("--no-forward-preview", action="store_true", help="Skip the masking visualization.")
     parser.add_argument("--no-temperature-sweep", action="store_true", help="Skip the extra temperature comparison.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.steps < 0:
+        parser.error("--steps must be non-negative")
+    if args.batch_size <= 0 or args.samples <= 0 or args.report_every <= 0:
+        parser.error("--batch-size, --samples and --report-every must be positive")
+    if not math.isfinite(args.temperature) or args.temperature <= 0:
+        parser.error("--temperature must be finite and positive")
+    return args
 
 
 def main(argv=None):
@@ -368,6 +329,9 @@ def main(argv=None):
 
     if not args.quiet and not args.no_forward_preview:
         visualize_forward()
+        if args.seed is not None:
+            # Previewing noise should not change a seeded training run.
+            set_seed(args.seed)
 
     model = train(
         total_steps=args.steps,
