@@ -1,17 +1,4 @@
-"""
-Micro Diffusion (Pure NumPy) - Discrete Text Diffusion from Scratch
-====================================================================
-
-No PyTorch, no TensorFlow -- just NumPy and math.
-
-This implements the full discrete diffusion pipeline:
-  1. Forward process: gradually mask (erase) tokens
-  2. Denoiser: MLP that predicts original tokens from masked input
-  3. Training: teach the MLP to denoise at all noise levels
-  4. Sampling: start from all-masked, iteratively unmask by confidence
-
-The diffusion mechanism is identical to the PyTorch version.
-"""
+"""Train a NumPy MLP with a skip connection to recover masked characters in names."""
 
 import argparse
 import math
@@ -234,42 +221,29 @@ def train(total_steps=None, batch_size_override=None, report_every=500, verbose=
 def sample(num_samples=10, temperature=0.8, verbose=True):
     x = np.full((num_samples, max_len), MASK_TOKEN, dtype=np.int32)
 
+    # Round the absolute target once per step to avoid cumulative rounding errors.
+    remaining = max_len
     for t in range(T, 0, -1):
-        logits, _ = forward(x, t)
-        probs = softmax_2d(logits / temperature)
-
-        x0_pred = np.zeros((num_samples, max_len), dtype=np.int32)
-        for i in range(num_samples):
-            for j in range(max_len):
-                x0_pred[i, j] = np.random.choice(vocab_size, p=probs[i, j])
-
-        target_rate = cosine_mask_rate(t - 1, T) if t > 1 else 0.0
-        current_rate = cosine_mask_rate(t, T)
-        is_masked = x == MASK_TOKEN
-
-        if target_rate > 0 and current_rate > 0:
-            max_probs = probs.max(axis=-1)
-            max_probs[~is_masked] = float("inf")
+        target = round(max_len * cosine_mask_rate(t - 1, T))
+        reveal = remaining - target
+        if reveal:
+            logits, _ = forward(x, t)
+            logits[..., MASK_TOKEN] = -np.inf
+            probs = softmax_2d(logits / temperature)
+            confidence = probs.max(axis=-1)
+            confidence[x != MASK_TOKEN] = -np.inf
             for i in range(num_samples):
-                masked_pos = np.where(is_masked[i])[0]
-                if len(masked_pos) == 0:
-                    continue
-                conf = max_probs[i][masked_pos]
-                sorted_idx = np.argsort(conf)
-                n_keep = int(len(masked_pos) * target_rate / max(current_rate, 1e-8))
-                n_keep = min(n_keep, len(masked_pos))
-                unmask_pos = masked_pos[sorted_idx[n_keep:]]
-                x[i, unmask_pos] = x0_pred[i, unmask_pos]
-        else:
-            x[is_masked] = x0_pred[is_masked]
+                for j in np.argsort(confidence[i])[-reveal:]:
+                    x[i, j] = np.random.choice(vocab_size, p=probs[i, j])
+            remaining = target
 
-        if verbose and t in [T, T * 3 // 4, T // 2, T // 4, 1]:
-            pct = 100 * (T - t) / float(T)
+        if verbose and t - 1 in [T * 3 // 4, T // 2, T // 4, 0]:
+            pct = 100 * (T - t + 1) / float(T)
             previews = []
             for i in range(min(4, num_samples)):
                 s = "".join(id_to_char.get(int(x[i][j]), "?") for j in range(max_len))
                 previews.append(s.rstrip("."))
-            print("  t={0:3d} ({1:5.1f}%): {2}".format(t, pct, " | ".join(previews)))
+            print("  t={0:3d} ({1:5.1f}%): {2}".format(t - 1, pct, " | ".join(previews)))
 
     return [decode(x[i]) for i in range(num_samples)]
 
@@ -299,7 +273,14 @@ def parse_args(argv=None):
     parser.add_argument("--quiet", action="store_true", help="Suppress training progress logs.")
     parser.add_argument("--no-forward-preview", action="store_true", help="Skip the masking visualization.")
     parser.add_argument("--no-temperature-sweep", action="store_true", help="Skip the extra temperature comparison.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.steps < 0:
+        parser.error("--steps must be non-negative")
+    if args.batch_size <= 0 or args.samples <= 0 or args.report_every <= 0:
+        parser.error("--batch-size, --samples and --report-every must be positive")
+    if not math.isfinite(args.temperature) or args.temperature <= 0:
+        parser.error("--temperature must be finite and positive")
+    return args
 
 
 def main(argv=None):
@@ -308,8 +289,6 @@ def main(argv=None):
     if args.seed is not None:
         set_seed(args.seed)
 
-    reset_model()
-
     if not args.quiet:
         print("=" * 55)
         print("  Micro Diffusion (Pure NumPy)")
@@ -317,7 +296,11 @@ def main(argv=None):
 
     if not args.quiet and not args.no_forward_preview:
         visualize_forward()
+        if args.seed is not None:
+            # Previewing noise should not change a seeded training run.
+            set_seed(args.seed)
 
+    reset_model()
     train(
         total_steps=args.steps,
         batch_size_override=args.batch_size,

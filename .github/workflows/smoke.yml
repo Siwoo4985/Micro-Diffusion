@@ -52,5 +52,8 @@ jobs:
       - name: Install project requirements
         run: python -m pip install -r requirements.txt
 
+      - name: Check sampling schedules for all three models
+        run: python -m unittest -v test_sampling
+
       - name: Run PyTorch smoke check
         run: python train.py --steps 1 --samples 1 --quiet --no-temperature-sweep --no-forward-preview
